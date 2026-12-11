@@ -79,19 +79,8 @@ PragueCC_Update(cc, /*...*/);           // 喂入到达/反馈样本
 int64_t pacing = PragueCC_PacingRate(cc);  // 取 pacing 目标 (bps)
 PragueCC_Free(cc);
 ```
-
 `libprague_cc.a` 无 GStreamer 依赖, 可移植到任意 x86_64 Linux (g++ -std=c++11 编译)。
 GCC 侧算法 (pion interceptor GCC) 已编译进 `gcc_sender`/`gcc_receiver` 二进制, 不以库形式交付。
-
-## 二进制构建环境 (复现/排障用, 运行方无需)
-
-- 构建机: Ubuntu 24.04 (x86_64, gcc 13.3, glibc 2.39), Go 1.24.3, GStreamer 1.26.0 (gstreamer-full, 已启用 vpx/x264/openh264)
-- 二进制: Go 1.24.3 + cgo 链接 GStreamer 1.26; `bin/` 全部动态链 `runtime/lib`
-- 验证记录 (2026-12-09/10, 构建机同环境, 干净环境 `env -i` + 仅 source 包内 env.sh, 含双机系统库清理后复验):
-  - prague loopback: ICE connected, SSRC 正常, pacer 慢启动 0.39→9.70 Mbps, receiver 解码 575 包, CCFeedback 1387 条, 0 panic
-- 2026-12-10 二进制更新: ICE 的 STUN 由原实验网地址改为公网 `stun:stun.l.google.com:19302`,
-  gcc_receiver 默认 sender 地址改为 `http://127.0.0.1:18000` (跨机用 `--sender-address` 指定);
-  包内已不含任何实验局域网地址 (已用 strings 全量核对)
 
 ## 指标口径说明
 
@@ -114,19 +103,3 @@ dualpi2 是限流机上的内核 qdisc 环境配置, 不是应用运行时依赖
 - 模块原件 `kernel/sch_dualpi2.ko.zst` (vermagic 7.0.0-44-generic) 仅供同版本内核直接 insmod 备查;
   其他内核版本 `sudo apt install linux-modules-$(uname -r)` 即得同一 mainline 模块
 - 验证机 (Ubuntu 24.04, kernel 7.0.0-44-generic): dualpi2 已验证 ECT(1) 打标/灌压 CE 100%/L-queue 不丢包
-
-## 待补文件 — 已全部补齐 (2026-12-11)
-
-| 文件 | 用途 | 状态 |
-|---|---|---|
-| `l4s_bwlimit/bwlimit.sh` | 本机 L4S (HTB 大缓冲 + dualpi2 叶 qdisc 做 CE 标记) / 非 L4S (HTB 尾丢) 出方向限流, 读 test_cases csv | **已含** (13KB, 无 IP 痕迹) |
-| ~~dualpi2 版 `tc` (iproute2 >=6.17)~~ | **已由 `kernel/tc` (6.19.0) 覆盖**, `TC_CMD=` 指向它即可 | 已覆盖 |
-| `test_cases/flat_5mbps_3min.csv` 等 3min 长场景 | README 示例命令用的场景 | **已含** (源机 3min 场景仅此一个, 5Mbps 平段 180s) |
-
-`test_cases/` 现共 40 个场景, 可直接用于 `bwlimit.sh` / `remote_bwlimit.sh` / `remote_netem_delay.sh`。
-
-## 不交付的内容
-
-- prague_cc 仓库源码 (pkg/、internal/、examples/、go.mod)
-- pion-webrtc-l4s 的 Go 源码、go.mod/go.sum、local_patches/ (pion interceptor 补丁副本)
-- 算法以二进制 + 静态库形式交付; 集成用 `c_wrapper.h` C API
