@@ -25,7 +25,8 @@ l4s-cc-compare/
 │   ├── gstreamer-1.0/         # 201 个 GST 插件 (vp8enc/vp9enc/x264enc/openh264enc/rtp*/decodebin...)
 │   └── libexec/gst-plugin-scanner
 ├── l4s_bwlimit/               # 带宽限制资产 (双机 tc 限流拓扑用)
-│   ├── test_cases/*.csv       # 带宽曲线场景 (flat/imgflat/staircase/TMobile/bw_rtt_pc 等 39 个)
+│   ├── bwlimit.sh             # 本机出方向限流 (L4S: HTB大缓冲+dualpi2; 非L4S: HTB尾丢)
+│   ├── test_cases/*.csv       # 带宽曲线场景 (flat/imgflat/staircase/TMobile/bw_rtt_pc 等 40 个)
 │   ├── remote_netem_delay.sh  # 远端入方向延迟 (netem, 可 --slot-dist 抖动)
 │   └── remote_bwlimit.sh      # 远端入方向限速 (ifb0 + HTB + netem)
 └── kernel/                    # dualpi2 配套 (L4S 限流模式用, 见 kernel/README.md)
@@ -114,16 +115,15 @@ dualpi2 是限流机上的内核 qdisc 环境配置, 不是应用运行时依赖
   其他内核版本 `sudo apt install linux-modules-$(uname -r)` 即得同一 mainline 模块
 - 验证机 (Ubuntu 24.04, kernel 7.0.0-44-generic): dualpi2 已验证 ECT(1) 打标/灌压 CE 100%/L-queue 不丢包
 
-## 待补文件 (原实验网 sender 机独占, 打包机不可达)
+## 待补文件 — 已全部补齐 (2026-12-11)
 
-| 文件 | 用途 | 原位置 (原 sender 机) |
+| 文件 | 用途 | 状态 |
 |---|---|---|
-| `l4s_bwlimit/bwlimit.sh` | 本机 L4S (dualpi2) / 非 L4S (HTB 尾丢) 出方向限流, 读 test_cases csv | `~/l4s_setup/.../l4s_bwlimit/bwlimit.sh` |
-| ~~dualpi2 版 `tc` (iproute2 >=6.17)~~ | **已由 `kernel/tc` (6.19.0) 覆盖**, `TC_CMD=` 指向它即可 | `~/l4s_setup/iproute2/tc/tc` |
-| `test_cases/flat_5mbps_3min.csv` 等 3min 长场景 | README 示例命令用的场景 | `~/l4s_setup/.../l4s_bwlimit/test_cases/` |
+| `l4s_bwlimit/bwlimit.sh` | 本机 L4S (HTB 大缓冲 + dualpi2 叶 qdisc 做 CE 标记) / 非 L4S (HTB 尾丢) 出方向限流, 读 test_cases csv | **已含** (13KB, 无 IP 痕迹) |
+| ~~dualpi2 版 `tc` (iproute2 >=6.17)~~ | **已由 `kernel/tc` (6.19.0) 覆盖**, `TC_CMD=` 指向它即可 | 已覆盖 |
+| `test_cases/flat_5mbps_3min.csv` 等 3min 长场景 | README 示例命令用的场景 | **已含** (源机 3min 场景仅此一个, 5Mbps 平段 180s) |
 
-补法: 从原 sender 机拷贝到 `l4s_bwlimit/` 下同名位置即可 (脚本通过 `SCRIPT_DIR` 相对定位)。
-已含的 39 个 test_cases 可直接用于 `remote_bwlimit.sh` / `remote_netem_delay.sh`。
+`test_cases/` 现共 40 个场景, 可直接用于 `bwlimit.sh` / `remote_bwlimit.sh` / `remote_netem_delay.sh`。
 
 ## 不交付的内容
 
