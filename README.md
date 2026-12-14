@@ -1,105 +1,112 @@
-# l4s-cc-compare — L4S 拥塞控制算法对比测试包
+# L4S 拥塞控制生态与对比测试项目
 
-Prague L4S 与 GCC/TWCC 拥塞控制的对比测试交付包。**只含二进制库 + 测试程序 + 控制脚本, 不含任何源代码。**
+本项目用于验证和对比 **Prague L4S** 与 **GCC/TWCC** 拥塞控制在实时视频传输中的行为，覆盖拥塞控制算法、Pion WebRTC 集成、编传联动、Linux L4S 队列、双机网络损伤模拟以及日志分析。
 
-## 目录结构
+当前交付形态为**预编译算法库、测试程序和测试脚本**，不包含 Prague CC 或 Pion 集成的源代码。使用与测试步骤见 [TESTING.md](TESTING.md)，双机拓扑见 [architecture.html](architecture.html)。
 
-```
-l4s-cc-compare/
-├── README.md                  # 本文件
-├── architecture.html          # 测试拓扑架构图 (浏览器打开: 发送端/接收端/两处限速位置)
-├── run_pair_test.sh           # 一键对比测试 (同机 loopback 或 --remote 双机, 自包含)
-├── test_congestion_control.sh # 原生产双机编排脚本 (scream/prague/gcc 三项目; 主机/密码用环境变量注入, 见「待补文件」)
-├── plot_cc.py                 # 日志画图 (bw_limit/sender/receiver 日志 → PNG)
-├── bin/                       # 4 个测试程序 (x86_64 Linux, glibc>=2.34)
-│   ├── prague_sender          # Prague L4S 发送端 (内含编译好的 Prague CC, 非源码)
-│   ├── prague_receiver        # Prague L4S 接收端 (RFC8888 ECN feedback)
-│   ├── gcc_sender             # GCC/TWCC 发送端 (pion GCC, 生产复刻配置)
-│   └── gcc_receiver           # GCC/TWCC 接收端 (TWCC feedback)
-├── lib/                       # Prague CC 二进制库 (供集成, 无源码)
-│   ├── libprague_cc.a         # C/C++ 静态库, 31 个导出符号, 入口 PragueCC_New
-│   └── include/c_wrapper.h    # C API 头 (PragueCC_New/Update/PacingRate 等)
-├── runtime/                   # 捆绑 GStreamer 1.26 运行时 (212 插件 + 72 核心库 + plugin-scanner)
-│   ├── env.sh                 # source 它即可 (设 LD_LIBRARY_PATH/GST_PLUGIN_*)
-│   ├── lib/                   # libgstreamer/gstbase/gstapp/glib/gobject + vpx/openh264/x264/srtp/nice...
-│   ├── gstreamer-1.0/         # 201 个 GST 插件 (vp8enc/vp9enc/x264enc/openh264enc/rtp*/decodebin...)
-│   └── libexec/gst-plugin-scanner
-├── l4s_bwlimit/               # 带宽限制资产 (双机 tc 限流拓扑用)
-│   ├── bwlimit.sh             # 本机出方向限流 (L4S: HTB大缓冲+dualpi2; 非L4S: HTB尾丢)
-│   ├── test_cases/*.csv       # 带宽曲线场景 (flat/imgflat/staircase/TMobile/bw_rtt_pc 等 40 个)
-│   ├── remote_netem_delay.sh  # 远端入方向延迟 (netem, 可 --slot-dist 抖动)
-│   └── remote_bwlimit.sh      # 远端入方向限速 (ifb0 + HTB + netem)
-└── kernel/                    # dualpi2 配套 (L4S 限流模式用, 见 kernel/README.md)
-    ├── tc                     # iproute2 6.19.0, 系统 tc < 6.17 时用它配 dualpi2 (Ubuntu 24.04 x86_64 直接可跑)
-    ├── sch_dualpi2.ko.zst     # mainline dualpi2 内核模块 (kernel 7.0.0-44-generic, Ubuntu 24.04 HWE)
-    └── README.md              # 适配性/参数边界/用法 (含 dualpi2 需 Linux>=6.17 内核的说明)
-```
+## 项目组成
 
-## 快速开始 (同机 loopback)
+### Linux Kernel with L4S Patch — DualPi2 调度器
 
-要求: x86_64 Linux, **glibc >= 2.38** (Ubuntu 24.04 / Debian 12+ / RHEL 9+), 无需安装 GStreamer。
+- 上游生态：<https://github.com/L4Steam/linux/>
+- 在发送端主机的出方向限流点（egress）使用 `sch_dualpi2`，配合支持 DualPi2 的新版 `tc`/iproute2，为 L4S 流提供 DualQ Coupled AQM 和 ECN CE 标记。
+- mainline Linux 从 **6.17** 起包含 DualPi2；本包提供配套 `kernel/tc` 和特定内核版本的模块备查。
+- L4S 限流采用 **HTB + DualPi2**；非 L4S 对照采用 **HTB + pfifo 尾丢**，用于比较 ECN 主动反馈与丢包/时延被动感知的差异。
 
-```bash
-source runtime/env.sh
-# Prague L4S 侧
-./bin/prague_sender -codec vp8 -v 1 &
-sleep 5
-./bin/prague_receiver --sender-address http://127.0.0.1:18000
-# 或一键:
-./run_pair_test.sh --project prague --codec vp8 --duration 30
-./run_pair_test.sh --project gcc --codec h264 --duration 30
-```
+### Prague L4S CC Algorithm
 
-`run_pair_test.sh` 自动: source 运行时 → 起 sender → 起 receiver → 跑 N 秒 → 打印双方摘要
-(ICE 状态 / SSRC / PACER-RATE / Receiver Bitrate / CCFeedback 计数), 日志存 `test_logs/<时间戳>/`。
+- 上游生态：<https://github.com/L4STeam/udp_prague/>
+- `lib/libprague_cc.a` 提供预编译 Prague CC 静态库，`lib/include/c_wrapper.h` 提供 C ABI。
+- 接口覆盖 RTT 样本、RFC8888 反馈、ACK/ECN/丢包统计、pacing rate、packet window/burst、速率上下限和调试状态。
+- 算法库已编译进 `prague_sender`，同时作为独立静态库交付，便于集成到其他 x86_64 Linux 发送端。
 
-跨机双机模式 (receiver 在远端): `./run_pair_test.sh --project prague --remote <host>`
-(需 `sshpass`, 设 `SSH_PASS`/`SSH_USER`; 自动建信令反向隧道 127.0.0.1:18000)。
+### Prague CC 的 Pion WebRTC 插件化集成
 
-## 双机 tc 限流对比 (L4S vs 非 L4S)
+Prague CC 通过 **Pion WebRTC interceptor 机制**接入 RTP/RTCP 媒体链路，作为可插拔的拥塞控制算法，而不是独立运行在媒体路径之外。集成主要围绕 **Pacer、RFC8888 RTCP Report 和快速编传联动**进行定制。
 
-`l4s_bwlimit/` 是接收端侧限流资产。完整双机拓扑的编排脚本 (本机 L4S `bwlimit.sh` + dualpi2 tc)
-依赖实验室内网机器, 见「待补文件」。已含部分:
+#### Interceptor 插件与算法调用
 
-```bash
-# 远端 (receiver 机) 入方向延迟 + 限速, 例: 10ms 延迟
-sudo ./l4s_bwlimit/remote_netem_delay.sh 10 <网卡名> --daemon
-# 远端按带宽曲线限速
-sudo ./l4s_bwlimit/remote_bwlimit.sh l4s_bwlimit/test_cases/flat_20m_90s.csv 10
-# 清理
-sudo ./l4s_bwlimit/remote_netem_delay.sh cleanup
+- 在 Pion interceptor 链中接入发送侧拥塞控制和接收侧反馈处理，复用 Pion 的 ICE、DTLS-SRTP、RTP/RTCP 媒体连接。
+- 发送侧通过 C ABI 创建并驱动 Prague CC 实例，将发送时间、接收确认、RTT 和 ECN 统计传递给算法。
+- 算法输出的 pacing rate、packet window 和 packet burst 转换为实际发送调度参数，形成从协议反馈到媒体发送的闭环。
+
+#### Pacer 发送调度优化
+
+- 将 Pacer 的速率目标改为 Prague CC 的输出，避免仅按固定码率或编码器瞬时输出向网络灌包。
+- 根据 pacing rate 控制 RTP 包发送间隔，并结合 packet window/burst 约束短时突发。
+- 跟踪实际发送速率与发送队列 backlog，识别编码器输出不足等 app-limited 情况，区分应用限速与网络拥塞。
+
+#### RFC8888 RTCP Report
+
+- 接收端记录 RTP 包的 ECN 状态、到达顺序和到达时间，生成 **RFC8888 CCFeedback RTCP Report**。
+- 报告携带接收包数、CE 标记、丢包和 RTT 样本等 Prague CC 所需信息，并通过 Pion RTCP 通道返回发送端。
+- 发送端 interceptor 解析报告并更新 Prague CC，使 DualPi2 的 CE 标记能够快速反映到 pacing 和编码码率控制中。
+
+#### 快速编传联动
+
+- 将 Prague CC 的目标速率同时用于网络发送调度和编码器码率控制，缩短“网络反馈 → 拥塞估计 → Pacer 降速/恢复 → 编码器调码”的响应链路。
+- 编码器不再独立长期维持固定目标，而是跟随网络可用码率调整，降低拥塞时的队列堆积和时延。
+- Pacer 负责平滑实际发包，编码器控制媒体产出，两者协同抑制瞬时速率失配造成的 backlog。
+- Prague 路径使用 RFC8888；GCC 对照路径使用 TWCC 和发送端带宽估计，两类算法可在相同视频与网络场景下比较。
+
+控制闭环可概括为：
+
+```text
+RTP/ECN 到达 → RFC8888 CCFeedback → Prague CC 更新
+                                      │
+                         ┌────────────┴────────────┐
+                         ▼                         ▼
+                   Pacer 发包调度             编码器码率调整
+                         │                         │
+                         └────── RTP 视频发送 ─────┘
 ```
 
-## Prague CC 静态库集成 (lib/)
+### GCC/TWCC 对照实现
 
-```c
-#include "c_wrapper.h"
-PragueCC* cc = PragueCC_New();          // 创建
-PragueCC_Update(cc, /*...*/);           // 喂入到达/反馈样本
-int64_t pacing = PragueCC_PacingRate(cc);  // 取 pacing 目标 (bps)
-PragueCC_Free(cc);
-```
-`libprague_cc.a` 无 GStreamer 依赖, 可移植到任意 x86_64 Linux (g++ -std=c++11 编译)。
-GCC 侧算法 (pion interceptor GCC) 已编译进 `gcc_sender`/`gcc_receiver` 二进制, 不以库形式交付。
+- `gcc_sender` 和 `gcc_receiver` 提供基于 Pion 的 GCC/TWCC 对照路径。
+- 接收端生成 TWCC 包级到达反馈，发送端根据延迟、丢包和接收速率估计可用带宽。
+- GCC 算法已编译进测试二进制，不以独立静态库形式交付。
 
-## 指标口径说明
+### 测试程序与 GStreamer 运行时
 
-- sender `PACER-RATE`: 实际发送速率 (app-limited 时受编码器 CBR 约束) vs CC pacing 目标
-- receiver `Receiver Bitrate`: 收到的 RTP payload 吞吐, 不含 RTP/UDP/IP/SRTP/TWCC/RTCP/重传开销
-- `Packets=0` 的 CCFeedback 行是 receiver 计数口径常态, 以 Receiver Bitrate 行为准
+- `bin/` 包含 Prague 和 GCC 各自的 sender/receiver。
+- 支持 VP8、VP9、H264 等编码路径；GCC 另提供 x264 生产复刻模式。
+- `runtime/` 捆绑 GStreamer 1.26 运行库和插件，目标平台为 x86_64 Linux、glibc 2.38 及以上。
+- 视频链路包含编码、RTP、ICE、DTLS-SRTP、反馈、解码和指标统计。
 
-## 内核 qdisc 说明 (dualpi2 配套件已含, 见 kernel/)
+### 网络限流与延迟模拟
 
-dualpi2 是限流机上的内核 qdisc 环境配置, 不是应用运行时依赖:
-- `run_pair_test.sh` loopback 自验不走任何 qdisc, 自验无需 dualpi2
-- **Ubuntu 24.04 可用性**: dualpi2 于 2025-07-24 合入 mainline, **首个发布内核 = Linux 6.17**。
-  24.04 出厂 6.8.x 内核不带该模块, 需 HWE 内核 (hwe-24.04 口袋 7.0.x, 已验证 7.0.0-44-generic 可用):
-  `sudo apt install linux-generic-hwe-24.04 && 重启`, 然后 `sudo modprobe sch_dualpi2`
-- **tc 配套**: `kernel/tc` = iproute2 6.19.0 (Ubuntu 24.04 x86_64 直接可跑, 仅依赖 libc/libm),
-  支持 dualpi2 全部 mainline 运行时参数 (`target/step_thresh/min_qlen_step/...`);
-  **不支持** L4Steam fork 的 `l4s_rate` 参数 (mainline 无此参数, 边界详见 kernel/README.md)
-- `test_congestion_control.sh --l4s` 默认 TC_CMD 指向原限流机本地 iproute2, 用本包配套时覆盖:
-  `TC_CMD=$(pwd)/kernel/tc ./test_congestion_control.sh --l4s ...`
-- 模块原件 `kernel/sch_dualpi2.ko.zst` (vermagic 7.0.0-44-generic) 仅供同版本内核直接 insmod 备查;
-  其他内核版本 `sudo apt install linux-modules-$(uname -r)` 即得同一 mainline 模块
-- 验证机 (Ubuntu 24.04, kernel 7.0.0-44-generic): dualpi2 已验证 ECT(1) 打标/灌压 CE 100%/L-queue 不丢包
+- `l4s_bwlimit/bwlimit.sh`：本机出方向动态限流，支持 L4S 和非 L4S 两种队列模式。
+- `l4s_bwlimit/remote_bwlimit.sh`：远端入方向 IFB、HTB 和 netem 限流。
+- `l4s_bwlimit/remote_netem_delay.sh`：远端入方向固定延迟和可选抖动。
+- `l4s_bwlimit/test_cases/`：flat、imgflat、staircase、TMobile、带宽/RTT 录制曲线等测试场景。
+
+### 测试编排与分析
+
+- `run_pair_test.sh`：Prague/GCC 同机或双机快速测试入口。
+- `test_congestion_control.sh`：原生产双机编排脚本，包含限流、延迟、日志拉取和报告生成；部分模式依赖外部项目路径。
+- `plot_cc.py`：将限流、sender 和 receiver 日志绘制成速率/时延图。
+- `architecture.html`：发送端、接收端、反馈路径及两处限流位置的可视化拓扑。
+- [TESTING.md](TESTING.md)：运行要求、快速开始、双机测试、指标口径、静态库集成和内核适配说明。
+
+## 交付目录
+
+| 路径 | 内容 |
+|---|---|
+| `bin/` | Prague/GCC sender 与 receiver |
+| `lib/` | Prague CC 静态库及 C API 头文件 |
+| `runtime/` | GStreamer 运行库和插件 |
+| `l4s_bwlimit/` | 限流、延迟脚本与带宽场景 |
+| `kernel/` | DualPi2 配套 `tc`、内核模块及适配说明 |
+| `run_pair_test.sh` | 快速双端测试编排 |
+| `test_congestion_control.sh` | 完整生产测试编排 |
+| `plot_cc.py` | 日志可视化 |
+| `architecture.html` | 测试拓扑图 |
+| `TESTING.md` | 使用、测试与集成说明 |
+
+## 验证入口
+
+1. 阅读 [TESTING.md](TESTING.md)，确认系统、glibc、内核和 DualPi2 环境。
+2. 用 `run_pair_test.sh` 完成 Prague/GCC 媒体链路自验。
+3. 在双机拓扑下加载所需带宽场景，分别执行 L4S 与非 L4S 对照。
+4. 对比接收码率、pacing/估计目标、RTT、CE、丢包和编码器调码行为。
