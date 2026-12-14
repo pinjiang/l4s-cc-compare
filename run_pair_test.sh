@@ -13,7 +13,7 @@
 #
 # 选项:
 #   --project prague|gcc   算法侧 (默认 prague)
-#   --codec vp8|vp9|h264|x264   编码器 (默认 vp8; gcc 侧 x264=生产复刻模式)
+#   --codec vp8|vp9|h264|x264   编码器 (默认 h264 软件编码; gcc 侧 x264=生产复刻模式)
 #   --duration N           运行秒数 (默认 30)
 #   --port N               信令端口 (默认 18000)
 #   --remote host          远程 receiver 主机 (developer@host, sshpass -p $SSH_PASS)
@@ -23,7 +23,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT="prague"
-CODEC="vp8"
+CODEC="h264"
 DURATION=30
 PORT=18000
 REMOTE=""

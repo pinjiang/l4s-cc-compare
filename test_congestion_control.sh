@@ -59,7 +59,8 @@ TEST_CASE="square_short_10-5-switch.csv"
 PROJECT="scream"
 
 # 默认编码器 (prague 项目: vp8, vp9, h264, nvench264)
-CODEC="nvench264"
+# h264 使用软件 OpenH264，无 GPU 依赖；nvench264 需 NVIDIA NVENC。
+CODEC="h264"
 
 # 默认启用 L4S 模式
 ENABLE_L4S=1
@@ -537,8 +538,9 @@ parse_args() {
                 echo "  --limit-only     仅限流模式: 不启动 sender/receiver，不做远程操作，"
                 echo "                   只按测试场景运行带宽限制器 (sender/receiver 请手动启动)"
                 echo "  --project NAME   指定项目 (scream、prague 或 gcc，默认: scream)"
-                echo "  --codec NAME     指定编码器 (vp8, vp9, h264, nvench264, x264，默认: nvench264；"
-                echo "                   适用于 prague 和 gcc 项目；gcc 侧 x264 = 生产复刻模式)"
+                echo "  --codec NAME     指定编码器 (vp8, vp9, h264, nvench264, x264，默认: h264 软件编码；"
+                echo "                   适用于 prague 和 gcc 项目；gcc 侧 x264 = 生产复刻模式；"
+                echo "                   nvench264 需 NVIDIA NVENC)"
                 echo "                   (robot_dog_follow_cloud 同款 x264enc+adjustRate 控制环)"
                 echo "  --min-bitrate N  编码器码率下限 bps (仅 gcc x264 模式, 默认 8000000=生产现状)"
                 echo "  --l4s            启用 L4S 模式 (默认)"
@@ -555,7 +557,7 @@ parse_args() {
                 echo "  $0 --limit-only                         # 只跑限流 (L4S 模式，sender/receiver 手动启动)"
                 echo "  $0 --limit-only --no-l4s --test-case square.csv"
                 echo "  $0                                    # 使用 SCReAM 运行测试 (L4S 模式，10ms 延迟)"
-                echo "  $0 --project prague                   # 使用 Prague + nvench264 运行测试"
+                echo "  $0 --project prague                   # 使用 Prague + h264 软件编码运行测试"
                 echo "  $0 --project prague --codec vp8       # 使用 Prague + vp8 运行测试"
                 echo "  $0 --project gcc --codec h264         # 使用 GCC/TWCC + h264 运行测试 (与 prague 对比)"
                 echo "  $0 --project scream --no-l4s          # 使用 SCReAM 运行测试 (非 L4S 模式)"

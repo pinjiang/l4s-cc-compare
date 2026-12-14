@@ -7,16 +7,17 @@ Prague L4S 与 GCC/TWCC 拥塞控制的对比测试交付包。**只含二进制
 ## 快速开始 (同机 loopback)
 
 要求: x86_64 Linux, **glibc >= 2.38** (Ubuntu 24.04 / Debian 12+ / RHEL 9+), 无需安装 GStreamer。
+测试默认使用 `h264`（OpenH264 软件编解码），无需 GPU；仅显式选择 `nvench264` 时需要 NVIDIA NVENC。
 
 ```bash
 source runtime/env.sh
 # Prague L4S 侧
-./bin/prague_sender -codec vp8 -v 1 &
+./bin/prague_sender -codec h264 -v 1 &
 sleep 5
 ./bin/prague_receiver --sender-address http://127.0.0.1:18000
-# 或一键:
-./run_pair_test.sh --project prague --codec vp8 --duration 30
-./run_pair_test.sh --project gcc --codec h264 --duration 30
+# 或一键 (默认 h264):
+./run_pair_test.sh --project prague --duration 30
+./run_pair_test.sh --project gcc --duration 30
 ```
 
 `run_pair_test.sh` 自动: source 运行时 → 起 sender → 起 receiver → 跑 N 秒 → 打印双方摘要

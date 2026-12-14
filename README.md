@@ -71,6 +71,7 @@ RTP/ECN 到达 → RFC8888 CCFeedback → Prague CC 更新
 
 - `bin/` 包含 Prague 和 GCC 各自的 sender/receiver。
 - 支持 VP8、VP9、H264 等编码路径；GCC 另提供 x264 生产复刻模式。
+- 测试默认使用 `h264`（OpenH264 软件编解码），发送端和接收端均无需 GPU；`x264` 也是软件编码，仅 `nvench264` 依赖 NVIDIA NVENC。
 - `runtime/` 捆绑 GStreamer 1.26 运行库和插件，目标平台为 x86_64 Linux、glibc 2.38 及以上。
 - 视频链路包含编码、RTP、ICE、DTLS-SRTP、反馈、解码和指标统计。
 
