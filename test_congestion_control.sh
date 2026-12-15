@@ -58,9 +58,8 @@ TEST_CASE="square_short_10-5-switch.csv"
 # 默认使用 scream 项目
 PROJECT="scream"
 
-# 默认编码器 (prague 项目: vp8, vp9, h264, nvench264)
-# h264 使用软件 OpenH264，无 GPU 依赖；nvench264 需 NVIDIA NVENC。
-CODEC="h264"
+# 默认编码器: auto 在 NVENC 和兼容 GStreamer 元素可用时选择 nvench264，否则回退 h264。
+CODEC="auto"
 
 # 默认启用 L4S 模式
 ENABLE_L4S=1
@@ -471,6 +470,26 @@ start_bw_limiter() {
     log_info "带宽限制器已启动，日志: ${BW_LIMIT_LOG}"
 }
 
+resolve_codec() {
+    if [ "${CODEC}" != "auto" ]; then
+        return
+    fi
+
+    CODEC="h264"
+    command -v nvidia-smi >/dev/null 2>&1 || return
+    command -v strings >/dev/null 2>&1 || return
+    nvidia-smi --query-gpu=encoder.stats.sessionCount --format=csv,noheader >/dev/null 2>&1 || return
+
+    local plugin
+    for plugin in "${SCRIPT_DIR}/runtime/gstreamer-1.0/libgstnvcodec.so" "${SCRIPT_DIR}/runtime/gstreamer-1.0/libgstnvenc.so"; do
+        [ -f "${plugin}" ] || continue
+        if strings "${plugin}" | awk '$0 == "nvh264enc" { found=1 } END { exit !found }'; then
+            CODEC="nvench264"
+            return
+        fi
+    done
+}
+
 # 解析命令行参数
 parse_args() {
     while [[ $# -gt 0 ]]; do
@@ -538,9 +557,9 @@ parse_args() {
                 echo "  --limit-only     仅限流模式: 不启动 sender/receiver，不做远程操作，"
                 echo "                   只按测试场景运行带宽限制器 (sender/receiver 请手动启动)"
                 echo "  --project NAME   指定项目 (scream、prague 或 gcc，默认: scream)"
-                echo "  --codec NAME     指定编码器 (vp8, vp9, h264, nvench264, x264，默认: h264 软件编码；"
-                echo "                   适用于 prague 和 gcc 项目；gcc 侧 x264 = 生产复刻模式；"
-                echo "                   nvench264 需 NVIDIA NVENC)"
+                echo "  --codec NAME     指定编码器 (auto, vp8, vp9, h264, nvench264, x264，默认: auto；"
+                echo "                   auto 在 NVENC 及兼容元素可用时选 nvench264，否则回退 h264；"
+                echo "                   适用于 prague 和 gcc 项目；gcc 侧 x264 = 生产复刻模式)"
                 echo "                   (robot_dog_follow_cloud 同款 x264enc+adjustRate 控制环)"
                 echo "  --min-bitrate N  编码器码率下限 bps (仅 gcc x264 模式, 默认 8000000=生产现状)"
                 echo "  --l4s            启用 L4S 模式 (默认)"
@@ -557,7 +576,7 @@ parse_args() {
                 echo "  $0 --limit-only                         # 只跑限流 (L4S 模式，sender/receiver 手动启动)"
                 echo "  $0 --limit-only --no-l4s --test-case square.csv"
                 echo "  $0                                    # 使用 SCReAM 运行测试 (L4S 模式，10ms 延迟)"
-                echo "  $0 --project prague                   # 使用 Prague + h264 软件编码运行测试"
+                echo "  $0 --project prague                   # 自动选择 Prague H264 硬件/软件编码"
                 echo "  $0 --project prague --codec vp8       # 使用 Prague + vp8 运行测试"
                 echo "  $0 --project gcc --codec h264         # 使用 GCC/TWCC + h264 运行测试 (与 prague 对比)"
                 echo "  $0 --project scream --no-l4s          # 使用 SCReAM 运行测试 (非 L4S 模式)"
@@ -811,6 +830,10 @@ run_limit_only() {
 main() {
     # 解析命令行参数
     parse_args "$@"
+    if [ "${CODEC}" = "auto" ]; then
+        resolve_codec
+        log_info "自动选择编码器: ${CODEC} (硬件优先, 软件回退)"
+    fi
 
     # 仅限流模式: 跳过 sender/receiver 及远程主机的所有操作
     if [ "${LIMIT_ONLY}" -eq 1 ]; then
@@ -833,6 +856,7 @@ main() {
     PROJECT_DIR=$(get_local_project_dir)
     LOG_DIR="${PROJECT_DIR}/test_logs"
     mkdir -p "${LOG_DIR}"
+    export GST_REGISTRY="${LOG_DIR}/registry_$(date +%Y%m%d_%H%M%S).dat"
 
     # 初始化日志文件
     BW_LIMIT_LOG="${LOG_DIR}/bw_limit_$(date +%Y%m%d_%H%M%S).log"

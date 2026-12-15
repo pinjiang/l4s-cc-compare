@@ -71,7 +71,8 @@ RTP/ECN 到达 → RFC8888 CCFeedback → Prague CC 更新
 
 - `bin/` 包含 Prague 和 GCC 各自的 sender/receiver。
 - 支持 VP8、VP9、H264 等编码路径；GCC 另提供 x264 生产复刻模式。
-- 测试默认使用 `h264`（OpenH264 软件编解码），发送端和接收端均无需 GPU；`x264` 也是软件编码，仅 `nvench264` 依赖 NVIDIA NVENC。
+- 测试默认使用 `auto`：NVENC 和 `nvh264enc` 元素可用时选择硬件 `nvench264`，否则回退到软件 `h264`（OpenH264）；`x264` 也是软件编码。
+- 当前捆绑 `libgstnvcodec.so` 提供 `nvh264enc`，sender 已使用同一元素；每次测试使用独立 GStreamer registry，避免旧缓存影响插件发现。
 - `runtime/` 捆绑 GStreamer 1.26 运行库和插件，目标平台为 x86_64 Linux、glibc 2.38 及以上。
 - 视频链路包含编码、RTP、ICE、DTLS-SRTP、反馈、解码和指标统计。
 
@@ -111,3 +112,21 @@ RTP/ECN 到达 → RFC8888 CCFeedback → Prague CC 更新
 2. 用 `run_pair_test.sh` 完成 Prague/GCC 媒体链路自验。
 3. 在双机拓扑下加载所需带宽场景，分别执行 L4S 与非 L4S 对照。
 4. 对比接收码率、pacing/估计目标、RTT、CE、丢包和编码器调码行为。
+
+## 示例结果：Prague/L4S vs GCC20/Non-L4S
+
+双机方波测试使用 720p30 NVENC H264，Prague 侧采用 HTB + DualPi2，GCC 侧采用 HTB + pfifo。GCC 编码器与 SendSide BWE 上限均为 20 Mbps。链路限速在 15 Mbps 和 3 Mbps 之间每 20 秒切换，不额外添加 netem 延迟。
+
+![Prague/L4S 与 GCC20/Non-L4S 的带宽和 RTP RTT 对比](docs/images/square_l4s_prague_vs_nonl4s_gcc20_rtt.png)
+
+图中黑色虚线为 15/3 Mbps 限速包络，灰色背景为 3 Mbps 阶段，带宽和 RTP RTT 均使用线性纵轴。Prague RTT 为 1 秒中位数形式的 `srtt`，GCC RTT 来自 TWCC 反馈计算的 RTP RTT。
+
+| 指标 | Prague + L4S | GCC20 + Non-L4S |
+|---|---:|---:|
+| 15 Mbps 阶段平均接收码率 | 11.427 Mbps | 7.663 Mbps |
+| 3 Mbps 阶段平均接收码率 | 2.323 Mbps | 3.461 Mbps |
+| RTP RTT 平均值 | 2.569 ms | 92.598 ms |
+| RTP RTT 中位数 | 1.526 ms | 32.011 ms |
+| RTP RTT 最大值 | 117.528 ms | 394.035 ms |
+
+该示例用于展示测试指标和绘图口径，属于特定双机环境下的一次测量，不代表所有网络条件下的性能结论。

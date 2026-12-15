@@ -13,7 +13,9 @@
 #
 # 选项:
 #   --project prague|gcc   算法侧 (默认 prague)
-#   --codec vp8|vp9|h264|x264   编码器 (默认 h264 软件编码; gcc 侧 x264=生产复刻模式)
+#   --codec auto|vp8|vp9|h264|nvench264|x264
+#                            编码器 (默认 auto: NVENC 可用时用 nvench264, 否则 h264;
+#                            gcc 侧 x264=生产复刻模式)
 #   --duration N           运行秒数 (默认 30)
 #   --port N               信令端口 (默认 18000)
 #   --remote host          远程 receiver 主机 (developer@host, sshpass -p $SSH_PASS)
@@ -23,7 +25,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT="prague"
-CODEC="h264"
+CODEC="auto"
 DURATION=30
 PORT=18000
 REMOTE=""
@@ -50,11 +52,33 @@ case "$PROJECT" in
   *) echo "project 必须是 prague 或 gcc"; exit 1 ;;
 esac
 
+resolve_codec() {
+  [[ "$CODEC" == "auto" ]] || return
+  CODEC="h264"
+  command -v nvidia-smi >/dev/null 2>&1 || return
+  command -v strings >/dev/null 2>&1 || return
+  nvidia-smi --query-gpu=encoder.stats.sessionCount --format=csv,noheader >/dev/null 2>&1 || return
+
+  local plugin
+  for plugin in "$SCRIPT_DIR/runtime/gstreamer-1.0/libgstnvcodec.so" "$SCRIPT_DIR/runtime/gstreamer-1.0/libgstnvenc.so"; do
+    [[ -f "$plugin" ]] || continue
+    if strings "$plugin" | awk '$0 == "nvh264enc" { found=1 } END { exit !found }'; then
+      CODEC="nvench264"
+      return
+    fi
+  done
+}
+
 # 加载捆绑运行时
 source "$SCRIPT_DIR/runtime/env.sh"
+if [[ "$CODEC" == "auto" ]]; then
+  resolve_codec
+  echo "[INFO] 自动选择编码器: $CODEC (硬件优先, 软件回退)"
+fi
 
 LOG_DIR="$SCRIPT_DIR/test_logs/$(date +%Y%m%d_%H%M%S)"
 mkdir -p "$LOG_DIR"
+export GST_REGISTRY="$LOG_DIR/registry.dat"
 SENDER_LOG="$LOG_DIR/sender.log"
 RECEIVER_LOG="$LOG_DIR/receiver.log"
 
